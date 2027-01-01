@@ -1,0 +1,124 @@
+#+title: nl-ndarray
+
+NumPy-like arrays for NeLisp.  It runs on NeLisp and on GNU Emacs, needs no other package, and is meant for small
+and middle sizes.  Keywords: numpy, array, matrix, linear algebra, random numbers.
+
+Byte-compile it on NeLisp r202 or later; on older releases install it as source, compiled loops were slower there.
+
+* Use
+#+begin_src emacs-lisp
+(require 'nl-ndarray-math)                    ; loads nl-ndarray
+(require 'nl-ndarray-linalg)
+(require 'nl-ndarray-random)
+(require 'nl-ndarray-io)
+
+(setq a (nl-ndarray-from '((4 1) (1 3))))
+(nl-ndarray-add a 10)                         ; broadcasting
+(nl-ndarray-sum a :axis 0)                    ; => array [5 4]
+(nl-ndarray-index a :all 0)                   ; a[:, 0]
+(nl-ndarray-index a (nl-ndarray-range nil nil -1))   ; a[::-1]
+(nl-ndarray-solve a '(1 2))
+(nl-ndarray-random-normal (nl-ndarray-random-state 0) :size '(2 3))
+(princ (nl-ndarray-to-string a))
+#+end_src
+
+* Packed arrays
+=(require 'nl-ndarray-packed)= adds flat arrays of doubles.  On NeLisp for x86-64 Linux with AVX2 the elements stay
+packed in mapped memory and are computed by machine code that the package assembles itself; elsewhere, and with
+=nl-ndarray-packed-force-lisp=, the same functions work on Lisp vectors.
+#+begin_src emacs-lisp
+(setq x (nl-ndarray-packed-range 0 1 100000)
+      y (nl-ndarray-packed-make 100000 255.0))
+(nl-ndarray-packed-add x y x)                  ; into X
+(setq f (nl-ndarray-packed-compile '(x y k) '(+ (* x k) (/ y 255.0))))
+(funcall f x y 0.5)                            ; one pass; (funcall f x y 0.5 out) fills OUT
+(nl-ndarray-packed-free x)
+#+end_src
+=-from-vector=, =-to-vector=, =-copy-from-vector= and =-copy-to-vector= (the last two use an existing vector from an
+optional start) convert in blocks.
+
+NeLisp runs no finalizers: a native array is released only by =nl-ndarray-packed-free=.  =-sum= and =-dot= add in four
+lanes, so they can differ in the last bits from a left-to-right sum.  Times: =tools/ndarray-packed-bench.el=.
+
+An array is a record of =shape= (a list), =type= (=float=, =int=, =bool=) and =data= (a flat row-major vector),
+read by =nl-ndarray-shape=, =-type=, =-data=.  A bool element is =t= or =:false=.  There are no views: every function
+returns a fresh array, except those whose names end in =!=.  Axes count from 0, negative ones from the end.
+Errors are =nl-ndarray-error=.  Where a function takes an array it also takes a number or nested lists.
+
+* NumPy and nl-ndarray
+The prefix =nl-ndarray-= is left out in the middle column.
+
+| numpy                              | nl-ndarray                                   | difference                                            |
+|------------------------------------+----------------------------------------------+-------------------------------------------------------|
+| =array=, =asarray=                 | =from=, =make= (shape, flat data), =asarray= | types are float, int, bool only                       |
+| =zeros ones full eye=              | the same names                               |                                                       |
+| =arange linspace=                  | the same names                               |                                                       |
+| =int64=                            | =int=                                        | a Lisp integer: never overflows                       |
+| =a.shape ndim size=                | =shape rank size=                            | =shape= is a list                                     |
+| =a[i, j]=                          | =ref=, =item=                                |                                                       |
+| =a[1:, [0, 2], mask]=              | =index= with =range=, lists, masks, =:all=   | each list or mask selects its own axis (like =ix_=)   |
+| =a[...] = v=                       | =set!=                                       | no =...=; give =:all=                                 |
+| =tolist astype copy=               | =to-list astype copy=                        | nan to int is an error                                |
+| =reshape ravel transpose=          | the same names                               | always a copy                                         |
+| =swapaxes expand_dims squeeze=     | =swapaxes expand-dims squeeze=               |                                                       |
+| =broadcast_to broadcast_shapes=    | =broadcast-to broadcast-shapes=              |                                                       |
+| =stack concatenate split=          | the same names                               | arrays as a list                                      |
+| =repeat tile flip roll pad=        | the same names                               | pad: modes =constant= and =edge= only                 |
+| =take nonzero where=               | the same names                               | =where= needs all three arguments                     |
+| =+ - * / // % **=                  | =add sub mul div floor-div mod power=        | on floats =expt='s results; int // 0 and % 0 give 0   |
+| =maximum minimum clip=             | the same names                               | nan wins                                              |
+| === != < <= > >==                  | =equal-to not-equal less ... =               |                                                       |
+| =logical_and or xor not=           | =logical-and= ...                            |                                                       |
+| =isnan isinf isfinite isclose=     | the same names, =allclose=                   |                                                       |
+| =exp log sqrt sin= ...             | the same names                               | always float64; bool is not float16                   |
+| =round=                            | =round=                                      | halves to even, as NumPy                              |
+| -                                  | =round-half-up=                              | halves away from zero on the printed digits (2.675 → 2.68) |
+| =vectorize=                        | =map=                                        | takes a Lisp function and arrays                      |
+| =sum prod mean var std=            | the same names, =:axis :keepdims :ddof=      | sums are compensated, not pairwise                    |
+| =min max argmin argmax any all=    | the same names                               | over all axes a Lisp value, not a NumPy scalar        |
+| =median percentile=                | the same names                               | linear method only                                    |
+| =cumsum cumprod diff=              | the same names                               |                                                       |
+| =nansum nanmean= ...               | =nansum nanmean= ...                         | no warnings                                           |
+| =sort argsort unique=              | the same names                               | always stable; =unique= has =:return-counts= only     |
+| =searchsorted histogram bincount=  | the same names                               | =histogram= returns (counts edges)                    |
+| =interp trapezoid convolve=        | the same names                               | =interp= of nan is nan also with one point            |
+| =polyval polyfit cov corrcoef=     | the same names                               | =polyfit= is in =nl-ndarray-linalg=                   |
+| =dot matmul inner outer trace=     | the same names                               |                                                       |
+| =einsum=                           | =einsum=                                     | no ellipsis; equal lengths only                       |
+| =linalg.norm=                      | =norm= with =:ord :axis=                     |                                                       |
+| =linalg.solve inv det=             | =solve inv det=                              | singular only when a pivot is exactly 0               |
+| =linalg.cholesky=                  | =cholesky=                                   |                                                       |
+| =linalg.qr=                        | =qr= (=:complete=)                           | signs of columns may differ                           |
+| =scipy.linalg.lu=                  | =lu=                                         | (P L U), square matrices                              |
+| =linalg.eigh eigvalsh=             | =eigh eigvalsh=                              | Jacobi; signs may differ; one matrix at a time        |
+| =linalg.svd=                       | =svd=, =svdvals=                             | reduced form only; signs may differ                   |
+| =linalg.lstsq pinv cond=           | =lstsq pinv cond=                            | =rcond= of =pinv= as given                            |
+| =linalg.matrix_rank=               | =matrix-rank=                                |                                                       |
+| =random.RandomState(s)=            | =random-state=                               | the same stream bit for bit; no global generator      |
+| =random_sample uniform normal=     | =random-sample -uniform -normal=             |                                                       |
+| =randint=                          | =random-integers=                            | int64 only                                            |
+| =shuffle permutation choice=       | =random-shuffle! -permutation -choice=       | =choice= draws from one axis                          |
+| =save load= (.npy)                 | =save-npy load-npy=, =to-npy-string=         | float64, int64, bool; no =.npz=, no objects           |
+| =savetxt loadtxt=                  | =save-text load-text=                        | shortest digits, not =%.18e=                          |
+| =repr=                             | =to-string=                                  | no line wrapping; bools print as t and :false         |
+| =pandas= to and from               | =from-frame from-column to-frame to-column=  | needs =nl-dataframe= loaded; missing ↔ nan on request |
+
+Not there: views and strides, complex numbers, FFT, other integer and float widths, masked and structured arrays.
+
+* Times
+=tools/ndarray-bench.el=, NeLisp, a 4-core cloud container, 2026-12-31:
+
+| sum of 1,000,000 floats          | 0.30 s (limit 0.3) |
+| sum of two such arrays           | 0.31 s (limit 0.6) |
+| product of 100 x 100 matrices    | 0.35 s (limit 0.5) |
+| solving 100 equations            | 0.17 s (limit 1.0) |
+| mean and std of 1,000,000        | 3.0 s              |
+| SVD or =eigh= of 100 x 100       | about 10 s         |
+
+These are times with the files given by =-l=.  The runtime of 2026-12 does not run loops of files read by =require= or
+=load= natively: the sum of two arrays of 1,000,000 then takes 1.7 to 2.9 s.
+
+* Checks
+=tools/ndarray-check.py --count 8000 [--impl nelisp] [--seed N]= compares random expressions with NumPy: shapes with
+axes of length 0 and 1, negative axes, broadcasting, types, errors, numbers within 1e-10 (some linear algebra 1e-7 to
+1e-9, factors through their products), random streams and =.npy= files exactly.  =--tamper= must fail.

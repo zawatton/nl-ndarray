@@ -1,0 +1,52 @@
+#!/bin/sh
+# Usage: nelix-pack OUT PACKAGE_DIR...
+# Write OUT as a nelix registry: a reproducible source tarball per package
+# in OUT/tarballs and its recipe in OUT/packages/nelisp.  Recipes hold
+# absolute file:// URLs, so OUT is generated, not committed.
+# A package's bin/ directory, when present, becomes the recipe's commands.
+set -eu
+[ $# -ge 2 ] || { echo "usage: nelix-pack OUT PACKAGE_DIR..." >&2; exit 2; }
+ulimit -v 8388608
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+mkdir -p "$1/tarballs" "$1/packages/nelisp"
+out=$(CDPATH= cd -- "$1" && pwd -P)
+shift
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+for pkg in "$@"; do
+    [ -f "$pkg/manifest.el" ] || { echo "no manifest.el in $pkg" >&2; exit 1; }
+    meta=$("${NELISP:-nelisp}" -Q --batch -l "$here/nelix-pack.el" -f nelix-pack-meta -- "$pkg/manifest.el")
+    name=${meta%% *}
+    version=${meta#* }
+    case $name$version in *[!A-Za-z0-9._+-]*|'') echo "bad manifest in $pkg" >&2; exit 1 ;; esac
+    stage=$tmp/$name-$version
+    mkdir -p "$stage/src"
+    cp "$pkg/manifest.el" "$stage/"
+    cp "$pkg"/src/*.el "$stage/src/"
+    bins=
+    if [ -d "$pkg/bin" ]; then
+        mkdir "$stage/bin"
+        cp "$pkg"/bin/* "$stage/bin/"
+        for f in "$stage"/bin/*; do bins="$bins bin/${f##*/}"; done
+    fi
+    # Modes, owners, times and order are fixed so equal input gives equal bytes.
+    find "$stage" -type d -exec chmod 755 {} +
+    find "$stage" -type f -exec chmod 644 {} +
+    [ -z "$bins" ] || chmod 755 "$stage"/bin/*
+    archive=$out/tarballs/$name-$version.tar.gz
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
+        -C "$tmp" -cf "$tmp/archive.tar" "$name-$version"
+    gzip -9 -n -c "$tmp/archive.tar" >"$tmp/archive.tar.gz"
+    # nelix keys its store on name and version, not content, so a version
+    # must never change its bytes (docs/NELIX-GAPS.md).
+    if [ -f "$archive" ] && ! cmp -s "$archive" "$tmp/archive.tar.gz"; then
+        echo "$name $version changed: raise :version in $pkg/manifest.el" >&2
+        exit 1
+    fi
+    cp "$tmp/archive.tar.gz" "$archive"
+    hash=$(sha256sum "$archive" | cut -d' ' -f1)
+    # shellcheck disable=SC2086
+    "${NELISP:-nelisp}" -Q --batch -l "$here/nelix-pack.el" -f nelix-pack-recipe -- \
+        "$pkg/manifest.el" "$archive" "$hash" $bins >"$out/packages/nelisp/$name.el"
+    echo "$name $version sha256-$hash"
+done

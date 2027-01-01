@@ -1,0 +1,61 @@
+#+title: nl-ndarray: arrays of numbers
+
+A NeLisp substitute for numpy, next to nl-dataframe.  Prior art looked at: nothing to reuse in the Emacs package archives.
+Ideas from numcl and numpy's public documentation; numpy is a program for comparing results.
+
+* Measured on 2026-12-31 (NeLisp, source files)
+Sum of 1,000,000 floats 0.13 s; product of two 100 x 100 matrices 0.35 s.  The same loops byte-compiled by Emacs are 5 to 11 times
+slower on the NeLisp of that day; since release r202 (2027-01-01) compiled loops are about 10 times faster than source.  =nl-ffi= takes
+at most six arguments, so BLAS' matrix product cannot be called.  This is a library for small and middle sizes.
+
+* Decisions
+- *Name* (2026-12-31): the established word, not the name of the Python library, because it is not compatible with it.
+  The first line of the package's description is "NumPy-like arrays for NeLisp"; the keywords contain numpy.  Function names
+  follow the well-known words of NumPy where the meaning is the same.
+- An array is a record: shape (list), type (=float int bool=), data (flat vector, row-major).  No strides and no views:
+  *every function returns a fresh array*, except those named with =!=.  Shapes of rank 0 to any; empty arrays are legal.
+- Types: int is Lisp's integer and never overflows; int with float gives float; division gives float;
+  =nl-ndarray-floor-div= and =-mod= follow Python's signs.  Bool is =t= and =:false=.  No complex numbers in the first version.
+- Broadcasting as in numpy.  Errors are =nl-ndarray-error= with both shapes.
+- Float exceptions give inf and nan, never an error; a missing value of nl-dataframe becomes nan and back on request.
+- Axes count from 0, negative ones from the end.
+- Loops for equal shapes and for scalars have their own fast path; the general path uses an odometer over the indices.
+
+* Packed arrays (nl-ndarray-packed.el, 0.2.1)
+Flat float arrays beside the record type above, not a new backend of it.  A small private assembler encodes the few
+AVX2 and integer instructions (checked against GNU as by =tools/ndarray-packed-asm-check.py=); code pages are written
+and then made read-execute.  Each array is its own mapping, capacity a multiple of 4 with zero padding.  One code
+generator serves the elementwise functions and fused expressions (=-compile=), at most 16 vector registers, no FMA,
+so results have the bits of the Lisp operations.  The Lisp fallback fixes the semantics, including the four-lane
+order of sum and dot.  The border is the cost: single elements cross one call each; bytes cross in bulk.  Vectors
+cross in blocks (an integer and an exponent byte per value out, four values per call in).
+
+* Files and functions
+** nl-ndarray.el
+make, from nested lists, zeros, ones, full, eye, arange, linspace; shape, rank, size, ref, to nested lists; reshape (with -1),
+ravel, transpose with axes, swap, expand, squeeze, broadcast-to, stack, concatenate, split, repeat, tile, flip, roll, pad;
+index with integers, ranges with step, lists, masks and =:all= per axis, and =set= with the same indices; where, take, nonzero;
+printing like numpy with a limit.
+** nl-ndarray-math.el
+add, sub, mul, div, power, comparison, logic, min, max, clip, rounding (half to even, and half away from zero as used in
+accounts), exp, log, trigonometry, hypot, isnan; =nl-ndarray-map= for a Lisp function of several arrays; reductions with axis and
+keep-dims: sum (compensated), prod, mean, var, std with ddof, min, max, argmin, argmax, any, all, median, percentile (linear),
+cumulative sum and product, diff; nan variants; sort, argsort (stable), unique with counts, searchsorted, histogram, bincount;
+interpolation, trapezoid, convolution, polynomial value and fit, correlation, covariance.
+** nl-ndarray-linalg.el
+dot, matrix product with stacks, outer, inner, einsum for the common patterns, norm, trace; solve and inverse with pivoting,
+determinant, LU, Cholesky, QR (Householder), least squares, symmetric eigenvalues (Jacobi), SVD (one-sided Jacobi), rank, condition,
+pseudo-inverse.  A singular matrix is an error that says so.
+** nl-ndarray-random.el
+MT19937, seeded as =numpy.random.RandomState=, so that the stream can be compared exactly; uniform, integers, normal, shuffle,
+permutation, choice with weights; a generator is an object, there is no global one.
+** nl-ndarray-io.el
+=.npy= reading and writing (float64, int64, bool, both byte orders, C and Fortran order), text files, columns of nl-dataframe.
+** Second part, if wanted: FFT, complex numbers, a backend on the GPU.
+
+* Acceptance
+- ERT on NeLisp and Emacs; =tools/ndarray-check.py=: at least 1,000 random expressions against numpy (shapes with 0 and 1, negative
+  axes, broadcasting, types), numbers within 1e-10 relative, linear algebra by residuals too; the random stream equal bit for bit;
+  tamper mode must fail.
+- On NeLisp, on the development machine: sum of 1,000,000 floats 0.3 s, elementwise sum of two such arrays 0.6 s, product of
+  100 x 100 matrices 0.5 s, solving 100 equations 1 s.

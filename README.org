@@ -1,0 +1,22 @@
+#+title: nl-ndarray
+
+NumPy-like arrays for NeLisp, in Emacs Lisp.  Also runs on GNU Emacs.  Not compatible with NumPy: the names follow it where
+the meaning is the same.
+
+- Arrays of any shape with broadcasting, reductions, sorting, linear algebra, random numbers and =.npy= files.
+- Packed arrays of doubles (=nl-ndarray-packed.el=): on x86-64 Linux with AVX2, NeLisp computes them with machine code that the
+  package itself makes in Lisp; whole expressions run in one pass.  Elsewhere the same results come from plain Lisp.
+
+Use and functions: [[file:packages/nl-ndarray/README.org][packages/nl-ndarray]].  Design: [[file:docs/DESIGN-ndarray.org][docs/DESIGN-ndarray.org]].
+
+* Checks
+| command                                                   | checks                                       |
+|-----------------------------------------------------------+----------------------------------------------|
+| =tools/test.sh=                                           | the tests on NeLisp and GNU Emacs            |
+| =python3 tools/ndarray-check.py=                          | random expressions against NumPy             |
+| =python3 tools/ndarray-packed-asm-check.py --lisp NELISP= | the instruction encodings against GNU as     |
+
+=NELISP= and =EMACS= name the programs for =tools/test.sh=.  =tools/nelix-pack OUT packages/nl-ndarray= makes a nelix recipe.
+
+* License
+GPL-3.0-or-later, see [[file:LICENSE][LICENSE]].

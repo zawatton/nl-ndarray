@@ -1,0 +1,60 @@
+;;; nl-ndarray-linalg-test.el --- tests of nl-ndarray-linalg -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'nl-ndarray-linalg)
+
+(defun nl-ndarray-linalg-test--l (a) (nl-ndarray-to-list a))
+(defun nl-ndarray-linalg-test--near (a b)
+  (should (nl-ndarray-allclose a b :rtol 1e-9 :atol 1e-9)))
+(defmacro nl-ndarray-linalg-test--fails (&rest body)
+  `(should (condition-case nil (progn ,@body nil) (nl-ndarray-error t))))
+
+(ert-deftest nl-ndarray-linalg-test-products ()
+  (should (equal (nl-ndarray-linalg-test--l (nl-ndarray-matmul '((1 2) (3 4)) '((5 6) (7 8))))
+                 '((19 22) (43 50))))
+  (should (= (nl-ndarray-dot '(1 2 3) '(4 5 6)) 32))
+  (should (equal (nl-ndarray-linalg-test--l (nl-ndarray-outer '(1 2) '(3 4))) '((3 4) (6 8))))
+  (should (equal (nl-ndarray-linalg-test--l
+                  (nl-ndarray-einsum "ij,jk->ik" '((1 2) (3 4)) '((1 0) (0 1))))
+                 '((1 2) (3 4))))
+  (should (= (nl-ndarray-einsum "ii" '((1 2) (3 4))) 5))
+  (should (= (nl-ndarray-trace '((1 2) (3 4))) 5))
+  (should (= (nl-ndarray-norm '(3 4)) 5.0))
+  (should (= (nl-ndarray-norm '((1 -2) (3 4)) :ord 'inf) 7.0))
+  (nl-ndarray-linalg-test--fails (nl-ndarray-matmul '(1 2) '(1 2 3))))
+
+(ert-deftest nl-ndarray-linalg-test-solving ()
+  (let ((a '((0.0 2.0) (3.0 1.0))))
+    (nl-ndarray-linalg-test--near (nl-ndarray-solve a '(4 5)) '(1 2))
+    (nl-ndarray-linalg-test--near (nl-ndarray-matmul a (nl-ndarray-inv a)) (nl-ndarray-eye 2))
+    (should (= (nl-ndarray-det a) -6.0))
+    (let ((f (nl-ndarray-lu a)))
+      (nl-ndarray-linalg-test--near
+       (nl-ndarray-matmul (nth 0 f) (nl-ndarray-matmul (nth 1 f) (nth 2 f))) a)))
+  (should (= (nl-ndarray-det '((1 2) (2 4))) 0.0))
+  (should (equal (condition-case e (nl-ndarray-solve '((1 2) (2 4)) '(1 1))
+                   (nl-ndarray-error (cadr e)))
+                 "singular matrix"))
+  (nl-ndarray-linalg-test--near (nl-ndarray-cholesky '((4 2) (2 5))) '((2 0) (1 2)))
+  (nl-ndarray-linalg-test--fails (nl-ndarray-cholesky '((1 2) (2 1)))))
+
+(ert-deftest nl-ndarray-linalg-test-factors ()
+  (let* ((a (nl-ndarray-from '((1.0 2.0) (3.0 4.0) (5.0 6.0))))
+         (qr (nl-ndarray-qr a))
+         (svd (nl-ndarray-svd a))
+         (eig (nl-ndarray-eigh '((2 1) (1 2)))))
+    (nl-ndarray-linalg-test--near (nl-ndarray-matmul (car qr) (cadr qr)) a)
+    (nl-ndarray-linalg-test--near
+     (nl-ndarray-matmul (nl-ndarray-mul (car svd) (cadr svd)) (nth 2 svd)) a)
+    (nl-ndarray-linalg-test--near (car eig) '(1 3))
+    (should (= (nl-ndarray-matrix-rank a) 2))
+    (should (= (nl-ndarray-matrix-rank '((1 2) (2 4))) 1))
+    (nl-ndarray-linalg-test--near (nl-ndarray-matmul (nl-ndarray-pinv a) a) (nl-ndarray-eye 2))
+    (let ((ls (nl-ndarray-lstsq a '(1 2 3))))
+      (nl-ndarray-linalg-test--near (car ls) '(0 0.5))
+      (should (= (nth 2 ls) 2)))
+    (should (> (nl-ndarray-cond '((1 0) (0 0))) 1e300)))
+  (nl-ndarray-linalg-test--near (nl-ndarray-polyfit '(0 1 2 3) '(1 3 5 7) 1) '(2 1)))
+
+(provide 'nl-ndarray-linalg-test)
+;;; nl-ndarray-linalg-test.el ends here
