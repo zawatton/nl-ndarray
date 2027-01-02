@@ -56,7 +56,7 @@
 (defconst nl-ndarray-packed--regs
   '((rax . 0) (rcx . 1) (rdx . 2) (rbx . 3) (rsp . 4) (rbp . 5) (rsi . 6)
     (rdi . 7) (r8 . 8) (r9 . 9) (r10 . 10) (r11 . 11) (r12 . 12)
-    (r13 . 13)))
+    (r13 . 13) (r14 . 14) (r15 . 15)))
 
 (defun nl-ndarray-packed--reg (x)
   (cond ((symbolp x) (or (cdr (assq x nl-ndarray-packed--regs))
@@ -129,7 +129,15 @@
 
 (defconst nl-ndarray-packed--jumps
   '((jmp #xe9) (jl #x0f #x8c) (jge #x0f #x8d) (jle #x0f #x8e) (jg #x0f #x8f)
-    (jz #x0f #x84) (jnz #x0f #x85) (ja #x0f #x87) (jns #x0f #x89)))
+    (jz #x0f #x84) (jnz #x0f #x85) (ja #x0f #x87) (jns #x0f #x89)
+    (js #x0f #x88) (jb #x0f #x82) (jae #x0f #x83) (jbe #x0f #x86)))
+
+(defconst nl-ndarray-packed--loads
+  ;; MNEMONIC opcode: REGISTER, then a register or memory; 64 bits wide.
+  '((movzx8 #x0f #xb6) (movzx16 #x0f #xb7) (movsx8 #x0f #xbe)
+    (movsx16 #x0f #xbf) (movsx32 #x63) (lea #x8d) (xor #x33)
+    (cmovl #x0f #x4c) (cmovge #x0f #x4d) (cmovle #x0f #x4e)
+    (cmovg #x0f #x4f) (cmovz #x0f #x44) (cmovnz #x0f #x45)))
 
 (defconst nl-ndarray-packed--immediate
   ;; MNEMONIC ModRM-digit short-opcode-for-rax
@@ -202,8 +210,8 @@
      ((memq op '(shl shr sar))
       (let ((digit (cdr (assq op '((shl . 4) (shr . 5) (sar . 7))))))
         ;; A shift by one has its own, shorter form.
-        (if (= b 1)
-            (nl-ndarray-packed--rex '(#xd1) digit a t)
+        (if (memq b '(1 rcx))           ; by rcx: its low six bits
+            (nl-ndarray-packed--rex (if (eq b 1) '(#xd1) '(#xd3)) digit a t)
           (append (nl-ndarray-packed--rex '(#xc1) digit a t)
                   (list (logand b 255))))))
      ((and (eq op 'sub) (not (integerp b)))
@@ -211,6 +219,16 @@
           (nl-ndarray-packed--rex '(#x2b) (funcall reg a) b t)
         (nl-ndarray-packed--rex '(#x29) (funcall reg b) a t)))
      ((eq op 'neg) (nl-ndarray-packed--rex '(#xf7) 3 a t))
+     ((assq op nl-ndarray-packed--loads)
+      (nl-ndarray-packed--rex (cdr (assq op nl-ndarray-packed--loads))
+                              (funcall reg a) b t))
+     ((and (memq op '(or and)) (eq (car-safe b) 'm))
+      (nl-ndarray-packed--rex (if (eq op 'or) '(#x0b) '(#x23))
+                              (funcall reg a) b t))
+     ((eq op 'mov16)                    ; to memory only
+      (cons #x66 (nl-ndarray-packed--rex '(#x89) (funcall reg b) a)))
+     ((eq op 'idiv) (nl-ndarray-packed--rex '(#xf7) 7 a t))
+     ((eq op 'cqo) (list #x48 #x99))
      ((eq op 'or) (nl-ndarray-packed--rex '(#x09) (funcall reg b) a t))
      ((memq op '(add sub cmp and))
       (cond ((integerp b)

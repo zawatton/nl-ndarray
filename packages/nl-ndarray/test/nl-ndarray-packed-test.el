@@ -600,5 +600,52 @@ Every exponent occurs in a long image."
         (should (= 0 (nl-ndarray-packed-test--differences b inner 0)))))
     (should nl-ndarray-packed--scratch)))
 
+(ert-deftest nl-ndarray-packed-byte-instructions ()
+  "Byte and word moves, shifts by rcx and conditional moves; bytes read by objdump."
+  (should
+   (equal (mapconcat (lambda (b) (format "%02x" b))
+                     (mapcan (lambda (i) (append (nl-ndarray-packed--encode i 0) nil))
+                             '((movzx8 rax (m rsi))
+          (movzx8 r9 (m r12 rcx 1 5))
+          (movzx8 rdx r10)
+          (movzx16 r8 (m rdi nil 1 300))
+          (movsx8 rcx (m rbp nil 1 8))
+          (movsx16 rbx (m r13 rax 2))
+          (movsx32 r11 (m rsp nil 1 8))
+          (lea rax (m rdi rsi 4 12))
+          (xor rax rbx)
+          (xor r9 (m r8))
+          (cmovl rax rdx)
+          (cmovge r8 r15)
+          (cmovle rcx (m rsi))
+          (cmovg rdi rax)
+          (cmovz rax rbx)
+          (cmovnz r14 rbx)
+          (shl rax rcx)
+          (shr r9 rcx)
+          (sar rbx rcx)
+          (shl rax 3)
+          (shr rdx 1)
+          (or rax (m rsi))
+          (and r9 (m rdi nil 1 8))
+          (mov16 (m rdi rcx 2) rax)
+          (mov16 (m r8) r10)
+          (idiv rbx)
+          (idiv r9)
+          (cqo)
+          (or rax rbx)
+          (and rax 255)
+          (js 0)
+          (jb 0)
+          (jae 0)
+          (jbe 0)))
+                     "")
+          (concat "480fb6064d0fb64c0c05490fb6d24c0fb7872c010000480fbe4d0849"
+                  "0fbf5c45004c635c2408488d44b70c4833c34d3308480f4cc24d0f4d"
+                  "c7480f4e0e480f4ff8480f44c34c0f45f348d3e049d3e948d3fb48c1"
+                  "e00348d1ea480b064c234f086689044f6645891048f7fb49f7f94899"
+                  "4809d84825ff0000000f88000000000f82000000000f83000000000f"
+                  "8600000000"))))
+
 (provide 'nl-ndarray-packed-test)
 ;;; nl-ndarray-packed-test.el ends here
